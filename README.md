@@ -130,6 +130,47 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Periodic doors
+
+The static pathfinders assume that a cell is either passable or not.
+If your level has doors that open and close on a schedule, a static path
+can lead a character through a door that will be closed when it gets there.
+
+`PeriodicAStar` solves this by searching over time as well as space:
+
+* every move costs one time step, and the character may also wait in place
+* every door has a `Period` and an `OpenPhase`; it can be entered only
+  when the door is open at the arrival time
+* ordinary cells keep the usual `GridLayer` blocking semantics
+* the search state includes the door phase, so the same cell can be
+  visited at different times with different door configurations
+* a `MaxStates` budget bounds the search for huge period combinations and
+  unreachable goals; without a solution a partial result is returned
+
+```go
+pathfinder := pathing.NewPeriodicAStar(pathing.PeriodicAStarConfig{
+	NumCols: uint(g.NumCols()),
+	NumRows: uint(g.NumRows()),
+})
+
+doors := map[pathing.GridCoord]pathing.Door{
+	{X: 5, Y: 3}: {Period: 4, OpenPhase: 1}, // open at t=1, 5, 9, ...
+}
+
+// startTime is the absolute game time of the character at the start coord.
+result := pathfinder.BuildPath(g, start, finish, layer, startTime, doors)
+if !result.Partial {
+	fmt.Println("arrival time:", result.ArrivalTime)
+}
+for _, step := range result.Steps {
+	// step.Direction is DirNone for a wait step; step.Time is the arrival time.
+	fmt.Println(step.Time, step.Coord, step.Direction)
+}
+```
+
+Unlike `AStar`, `PeriodicAStar` treats every passable cell as costing one
+step; use `AStar` when weighted cell costs matter more than the schedule.
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.
