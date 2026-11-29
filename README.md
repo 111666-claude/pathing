@@ -157,6 +157,35 @@ This library worked well enough for me even without A*. You still may want to us
 
 In general, A* always build an optimal path and can handle cost-based pathfinding. Greedy BFS requires less memory and works faster.
 
+## Checkpoint tours
+
+`TourPlanner` builds a shortest round trip that starts at a camp, visits
+a bounded set of checkpoints in the optimal order, and returns to the camp.
+It uses the same `Grid` + `GridLayer` movement rules as `AStar`, so it
+supports both blocked cells and tile movement costs.
+
+```go
+planner := pathing.NewTourPlanner(pathing.TourConfig{
+	NumCols: uint(g.NumCols()),
+	NumRows: uint(g.NumRows()),
+})
+
+checkpoints := []pathing.GridCoord{{X: 1, Y: 0}, {X: 3, Y: 0}}
+tour := planner.BuildTour(g, camp, checkpoints, normalLayer)
+if tour.Status == pathing.TourOK {
+	// tour.Path is the full cell-by-cell route (camp -> ... -> camp).
+	// tour.Order is the formal visit order.
+	// tour.Cost is the total tile cost of the entered cells.
+	fmt.Println(tour.Path, tour.Order, tour.Cost)
+}
+```
+
+The number of checkpoints is capped by `TourConfig.MaxCheckpoints`
+(10 by default, 12 at most). Duplicate checkpoints are coalesced, and a
+checkpoint that lies on the way to another one is still counted as visited
+(once). Equal-cost visit orders are resolved deterministically by the
+checkpoint order in the input slice.
+
 ## Benchmarks & Performance
 
 See [_bench](_bench) folder to reproduce the results.
