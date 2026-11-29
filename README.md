@@ -188,6 +188,51 @@ This library worked well enough for me even without A*. You still may want to us
 
 In general, A* always build an optimal path and can handle cost-based pathfinding. Greedy BFS requires less memory and works faster.
 
+## Flow fields for a shared target
+
+`AStar` and `GreedyBFS` find a path for a single start/destination pair.
+If many units are chasing the same destination, running one search per
+unit repeats the same terrain scan over and over again.
+
+`FlowField` solves that: it runs a single reverse search from the target
+and then answers any number of start queries in O(1).
+
+```go
+ff := pathing.NewFlowField(pathing.FlowFieldConfig{
+	NumCols: uint(g.NumCols()),
+	NumRows: uint(g.NumRows()),
+})
+
+// Build the field once per target (and rebuild after terrain changes).
+if ff.Build(g, target, layer) {
+	for _, unit := range units {
+		cost, ok := ff.Cost(unit.Pos)  // the remaining cost to the target
+		dir, ok := ff.Next(unit.Pos)   // the next direction to take
+		_ = cost
+		_ = dir
+	}
+}
+```
+
+The semantics are:
+
+* `Cost(c)` is the minimal cost of moving from `c` to the target, using the
+  same convention as `AStar.BuildPath`: the cost of the cells entered on the
+  way is counted, the cost of the starting cell itself is not, and the cost
+  of the target cell is included. The target cell itself costs 0.
+* `Cost` and `Next` report `false` for an out-of-bounds cell, for a cell
+  that can't reach the target, and before the field is built.
+* `Next` reports `false` for the target itself (there is no next step).
+* A target that is out of bounds or blocked (a cell cost of 0) is invalid:
+  `Build` returns `false` and the field becomes empty.
+* Blocked cells: cells whose layer cost is 0 are never used, and the
+  grid edges are not traversed.
+* When two directions give the same cost, the smallest direction value wins
+  (`DirRight < DirDown < DirLeft < DirUp`), so the result is deterministic.
+* Calling `Build` again rebuilds the field from scratch, which is also the
+  way to pick up terrain changes. The memory is proportional to the number
+  of grid cells and is re-used across rebuilds.
+
 ## Benchmarks & Performance
 
 See [_bench](_bench) folder to reproduce the results.
