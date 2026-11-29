@@ -160,6 +160,35 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Level cut-cell analysis
+
+Pair-wise path queries can tell you whether two points are connected, but they
+can't tell you *why* a whole region might become unreachable. Use
+`ArticulationFinder` to audit a level for single-cell bottlenecks (cut
+cells): passable cells whose removal increases the number of connected
+components of the layer-induced graph. A bridge cell that, once blocked,
+disconnects a room from the spawn point is reported together with the
+connected region it belongs to.
+
+```go
+finder := pathing.NewArticulationFinder(pathing.ArticulationFinderConfig{
+    NumCols: uint(g.NumCols()),
+    NumRows: uint(g.NumRows()),
+})
+
+// Re-runnable: the finder keeps its working buffers between calls and never
+// modifies the Grid. Results are sorted by coordinate (Y, then X).
+for _, point := range finder.FindArticulationPoints(g, layer) {
+    fmt.Printf("cut cell %+v in region %d\n", point.Coord, point.Region)
+}
+```
+
+The check runs an iterative Tarjan traversal, so it is O(V+E) in time and
+O(V) in memory relative to the number of cells and side-adjacencies, makes
+no allocations on repeated runs, and handles disconnected maps, blocked
+bits (via `MakeGridLayerWithBlocked`), edge cells, cycles, zero-area maps
+and large maps uniformly.
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.
