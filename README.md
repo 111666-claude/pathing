@@ -160,6 +160,34 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Turn costs (A*)
+
+Some units, like tanks, need time to rotate before moving in a new direction.
+If you want the pathfinder to avoid frequent direction changes, use the
+`AStar.BuildPathWithTurnCost` method with the unit's initial facing direction
+and a non-negative turn cost:
+
+```go
+// Every direction change adds 2 points to the path cost, on top of the
+// regular GridLayer cell costs. The initial facing is east (DirRight).
+result := astar.BuildPathWithTurnCost(g, from, to, layer, pathing.TurnCostConfig{
+    InitialDirection: pathing.DirRight,
+    TurnCost:         2,
+})
+```
+
+The search keeps a separate state per incoming direction, so the same cell
+reached while heading different ways is treated as a distinct state and the
+unit is never charged for a turn it did not actually make. On an empty 3x3
+grid from `(0,0)` to `(2,2)` with a cell cost of 1 and a turn cost of 2, the
+`Right,Right,Down,Down` route costs `4 + 2 = 6`, whereas an alternating route
+pays for every extra turn.
+
+With a `TurnCost` of 0 the method delegates to the regular `BuildPath` and
+produces the exact same costs and paths. An invalid initial direction
+(`DirNone` or any out-of-range value) and a negative turn cost cause a panic.
+
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.

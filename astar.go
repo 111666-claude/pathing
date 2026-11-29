@@ -12,6 +12,32 @@ type AStar struct {
 	frontier *minheap[astarCoord]
 	costmap  *coordMap
 	pathmap  *coordMap
+
+	// Turn-cost-aware variants of the costmap/pathmap above.
+	// They keep a separate entry per incoming direction, so they
+	// can distinguish same-cell states reached with a different heading.
+	// Allocated lazily, only when BuildPathWithTurnCost is used.
+	turnCostmap *coordMap
+	turnPathmap *coordMap
+}
+
+// TurnCostConfig is a BuildPathWithTurnCost() method parameter.
+//
+// The turn cost is an additional price paid whenever the unit changes
+// its movement direction between two consecutive steps. It can be used
+// to model things like tanks that need some time to rotate in place.
+type TurnCostConfig struct {
+	// InitialDirection is the direction the unit is facing before
+	// the first step. It has to be one of the four axial directions
+	// (DirRight, DirDown, DirLeft or DirUp); DirNone is not valid.
+	InitialDirection Direction
+
+	// TurnCost is added to the path cost every time the next step
+	// direction differs from the previous one (or from InitialDirection
+	// for the very first step). It has to be a non-negative value.
+	// A zero value disables the turn-based penalties, making the search
+	// produce the same results as the regular BuildPath.
+	TurnCost int
 }
 
 type AStarConfig struct {
@@ -25,7 +51,12 @@ type AStarConfig struct {
 }
 
 type astarCoord struct {
-	Coord  GridCoord
+	Coord GridCoord
+	// Dir is the heading of the unit at this state, i.e. the
+	// movement direction that was used to arrive at Coord.
+	// For the start state it equals the configured initial direction.
+	// Only used by BuildPathWithTurnCost.
+	Dir    Direction
 	Weight int32
 	Cost   int32
 }
@@ -228,5 +259,176 @@ func (astar *AStar) BuildPath(g *Grid, from, to GridCoord, l GridLayer) BuildPat
 		result.Partial = true
 	}
 
+	return result
+}
+
+// BuildPathWithTurnCost is like BuildPath, but it also takes the unit
+// facing direction and a turn cost into account.
+//
+// Every time the movement direction changes, the TurnCost is added
+// to the resulting path cost on top of the regular GridLayer cell costs.
+// The search state distinguishes between the same cell reached with
+// a different incoming direction, so a unit never gets "charged" for
+// a turn it did not actually make.
+//
+// With a TurnCost of 0 the result is identical to the regular BuildPath.
+// An invalid InitialDirection or a negative TurnCost cause a panic.
+func (astar *AStar) BuildPathWithTurnCost(g *Grid, from, to GridCoord, l GridLayer, config TurnCostConfig) BuildPathResult {
+	if config.InitialDirection < DirRight || config.InitialDirection > DirUp {
+		panic("pathing: InitialDirection must be one of DirRight, DirDown, DirLeft or DirUp")
+	}
+	if config.TurnCost < 0 {
+		panic("pathing: TurnCost must be a non-negative value")
+	}
+
+	// With no turn penalties the extra state dimension is useless and
+	// the classic search yields exactly the same costs and paths.
+	// Delegating keeps the two code paths perfectly consistent.
+	if config.TurnCost == 0 {
+		return astar.BuildPath(g, from, to, l)
+	}
+
+	var result BuildPathResult
+	if from == to {
+		result.Finish = to
+		return result
+	}
+
+	origin := findPathOrigin(from)
+
+	localStart := from.Sub(origin)
+	localGoal := to.Sub(origin)
+
+	frontier := astar.frontier
+	frontier.Reset()
+
+	costmap, pathmap := astar.initTurnMaps()
+	costmap.Reset()
+	pathmap.Reset()
+
+	frontier.Push(0, astarCoord{
+		Coord: localStart,
+		Dir:   config.InitialDirection,
+	})
+
+	shortestDist := 0xffffffff
+	var fallbackState astarCoord
+	var fallbackCost int
+	foundPath := false
+	for !frontier.IsEmpty() {
+		current := frontier.Pop()
+
+		if current.Coord == localGoal {
+			result.Steps = constructTurnPath(localStart, current, pathmap)
+			result.Finish = to
+			result.Cost = int(current.Cost)
+			foundPath = true
+			break
+		}
+		if current.Weight > gridPathMaxLen {
+			break
+		}
+
+		dist := localGoal.Dist(current.Coord)
+		if dist < shortestDist {
+			shortestDist = dist
+			fallbackState = current
+			fallbackCost = int(current.Cost)
+		}
+
+		currentCost, _ := costmap.Get(packTurnState(current.Coord, current.Dir, costmap.numCols))
+		for dir, offset := range &neighborOffsets {
+			nextDir := Direction(dir)
+			next := current.Coord.Add(offset)
+			cx := uint(next.X) + uint(origin.X)
+			cy := uint(next.Y) + uint(origin.Y)
+			if cx >= g.numCols || cy >= g.numRows {
+				continue
+			}
+			nextCellCost := g.getCellCost(cx, cy, l)
+			if nextCellCost == 0 {
+				continue
+			}
+			newNextCost := int(currentCost) + int(nextCellCost)
+			if nextDir != current.Dir {
+				newNextCost += config.TurnCost
+			}
+			if newNextCost > 0x7fffffff {
+				panic("pathing: turn-aware path cost exceeds the supported maximum")
+			}
+
+			k := packTurnState(next, nextDir, costmap.numCols)
+			oldNextCost, ok := costmap.Get(k)
+			if ok && uint32(newNextCost) >= oldNextCost {
+				continue
+			}
+			costmap.Set(k, uint32(newNextCost))
+
+			// Remember the heading this state was reached from, so
+			// the path can be reconstructed back to the start.
+			pathmap.Set(k, uint32(current.Dir))
+
+			priority := newNextCost + localGoal.Dist(next)
+			nextWeighted := astarCoord{
+				Coord:  next,
+				Dir:    nextDir,
+				Cost:   int32(newNextCost),
+				Weight: current.Weight + 1,
+			}
+			frontier.Push(priority, nextWeighted)
+		}
+	}
+
+	if !foundPath {
+		if fallbackState.Coord == localStart {
+			result.Finish = from
+			result.Cost = 0
+			result.Partial = true
+			return result
+		}
+		result.Steps = constructTurnPath(localStart, fallbackState, pathmap)
+		result.Finish = fallbackState.Coord.Add(origin)
+		result.Cost = fallbackCost
+		result.Partial = true
+	}
+
+	return result
+}
+
+// initTurnMaps lazily creates the per-direction working maps.
+// Every logical cell gets 4 slots (one per incoming direction), so
+// the maps are 4 times wider than the regular AStar ones. Once
+// allocated, the maps are re-used across BuildPathWithTurnCost calls.
+func (astar *AStar) initTurnMaps() (*coordMap, *coordMap) {
+	if astar.turnCostmap == nil {
+		cols := astar.costmap.numCols
+		rows := astar.costmap.numRows
+		astar.turnCostmap = newCoordMap(cols*4, rows)
+		astar.turnPathmap = newCoordMap(cols*4, rows)
+	}
+	return astar.turnCostmap, astar.turnPathmap
+}
+
+// packTurnState maps a (coord, incoming direction) pair into a key
+// inside a coordMap whose width is 4 * numCols. The direction occupies
+// one of the 4 sub-columns of the cell's column group.
+func packTurnState(c GridCoord, dir Direction, numCols int) uint {
+	return uint((c.Y*numCols + c.X*4) + int(dir))
+}
+
+// constructTurnPath rebuilds a GridPath from a goal/fallback state
+// back to the local start. The pathmap entry for every state stores
+// the heading of its predecessor state.
+func constructTurnPath(from GridCoord, goal astarCoord, pathmap *coordMap) GridPath {
+	var result GridPath
+	pos := goal.Coord
+	dir := goal.Dir
+	for pos != from {
+		result.push(dir)
+		prevDirValue, _ := pathmap.Get(packTurnState(pos, dir, pathmap.numCols))
+		prevDir := Direction(prevDirValue)
+		pos = pos.reversedMove(dir)
+		dir = prevDir
+	}
 	return result
 }
