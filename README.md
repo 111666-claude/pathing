@@ -16,8 +16,28 @@ Some of the limitations you may want to know about before using this library:
 
 Both of these limitations can be worked around:
 
-1. Connect the partial results to traverse a bigger map
+1. Connect the partial results to traverse a bigger map, or use a `GridIndex` that builds arbitrarily long paths in one go (see below)
 2. Use different "layers" for different biomes
+
+### Long-distance pathfinding with GridIndex
+
+For big maps, scanning the grid with `AStar` on every long-distance query gets expensive, and paths longer than 56 steps can't be built by `AStar` at all.
+A `GridIndex` partitions the map into configurable chunks, precomputes the passable entrances between the neighboring chunks along with the shortest intra-chunk connection costs, and then answers cross-map queries with a graph search over that index:
+
+```go
+idx := pathing.NewGridIndex(g, pathing.GridIndexConfig{
+	ChunkSize: 8, // In cells; 8 is the default
+	Layer:     layer,
+})
+path := idx.BuildPath(from, to) // path.Steps, path.Cost, path.Partial
+
+// If the grid changes, rebuild the index to pick them up.
+g.SetCellTile(someCell, newTile)
+idx.Rebuild()
+```
+
+The returned path cost follows the exact same `GridLayer` rules as `AStar.BuildPath()`, and there is no path length limit.
+Note that `path.Steps` is backed by a reusable buffer: it's valid only until the next `idx.BuildPath()` call.
 
 To learn more about this library and its internals, see [this presentation](https://speakerdeck.com/quasilyte/zero-alloc-pathfinding).
 
