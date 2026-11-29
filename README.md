@@ -160,6 +160,24 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Path waypoint simplification
+
+A `GridPath` is a sequence of per-cell steps. On open ground a moving actor following every single turn looks stiff, while jumping straight to the destination may cut through a wall corner or an expensive tile. `SimplifyPath` is an optional post-processing step that turns a `GridPath` into a small ordered list of world-space `Waypoint` values connected by straight segments:
+
+```go
+waypoints := pathing.SimplifyPath(grid, startCoord, result.Steps, layer)
+for _, wp := range waypoints {
+    // Move the actor towards (wp.X, wp.Y) in a straight line.
+}
+```
+
+A middle cell is dropped only when the straight segment between the two kept waypoints satisfies both rules:
+
+1. Every cell swept by the segment is traversable on the given layer. When a segment crosses an exact cell corner, both cells adjacent to that corner must be open, so a line can never slip diagonally through a blocked corner or hug a wall into an occupied cell.
+2. The segment movement cost is not higher than the cost of the original path cells it replaces (same per-entry cost convention as A*; corner side cells that are only touched at a point must be open but are not charged).
+
+The swept-cell test runs on cell indices with integer-only DDA arithmetic, so it is deterministic and works identically with non-square cells. The input `GridPath` is never modified and its iterator position is untouched. Empty and partial paths are handled as well: an empty path yields a single waypoint at the start cell. Apart from the returned waypoint slice, `SimplifyPath` does no heap allocations.
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.
