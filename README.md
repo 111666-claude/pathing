@@ -160,6 +160,31 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Multi-cell actors
+
+A single-cell path can lead a wide unit into a wall, because it only validates the anchor cell. Use `AStar.BuildPathRect` when the actor occupies a `w*h` cells rectangle whose top-left cell is the anchor:
+
+```go
+// A 2x2 actor moving from (1,1) to (5,1).
+// Every cell covered by its footprint must be inside the grid and
+// traversable on the given layer, otherwise the placement is rejected.
+p := astar.BuildPathRect(g,
+    pathing.GridCoord{X: 1, Y: 1},
+    pathing.GridCoord{X: 5, Y: 1},
+    2, 2, // width and height, positive values
+    layer)
+```
+
+The rules are:
+
+* A step moves the anchor by one cell in one of the four directions; the step is only legal when **every** cell of the new footprint placement is traversable (grid edges, zero-cost tiles and the dynamic blocked bits included).
+* The step cost is the **highest** single-cell cost inside the new footprint, so dragging the body over an expensive tile is never free.
+* A zero-sized actor, or a footprint that does not fit the grid / covers a blocked cell at either endpoint, yields a `Partial` result with `Finish == UnsetCoord` and no steps.
+* An unreachable destination yields a `Partial` result ending at the closest reachable anchor, exactly like `BuildPath`.
+* With `w == 1, h == 1` the search and the costs are identical to `BuildPath`.
+
+The search reuses the `AStar` buffers and reads the grid directly on every expansion - no graph is rebuilt per step, so runtime grid changes are picked up and the call stays allocation-free.
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.
