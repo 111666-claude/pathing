@@ -6,6 +6,12 @@ type Grid struct {
 
 	bytes []byte
 
+	// moveMasks holds an optional per-cell movement mask.
+	// It is nil until SetCellMoveMask is called for the first time.
+	// Every entry uses one byte: the lower 4 bits store the MoveMask
+	// value and the moveMaskSetFlag bit tells whether it was declared.
+	moveMasks []uint8
+
 	cellWidth  int
 	cellHeight int
 

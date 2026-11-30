@@ -160,6 +160,38 @@ Some terminology hints:
 
 Note that it's possible to convert between the GridCoord and world positions via the `Grid` type API.
 
+## Directed movement
+
+By default every cell can be left in all four axial directions, so a path can
+always be reversed. Use `Grid.SetCellMoveMask` to declare the exits of
+individual cells and `AStar.BuildPathDirected` to respect them:
+
+```go
+start := pathing.GridCoord{X: 0, Y: 0}
+dest := pathing.GridCoord{X: 2, Y: 0}
+
+// A conveyor belt cell: it can only move to the right.
+g.SetCellMoveMask(start, pathing.MoveRight)
+// Mixed masks are built from the MoveDirections:
+g.SetCellMoveMask(dest, pathing.MoveAll.Without(pathing.DirUp))
+
+p := astar.BuildPathDirected(g, start, dest, layer)
+```
+
+The rules are:
+
+* A mask restricts **outgoing** edges only. If cell A allows a move to B, the
+  reverse B->A move is legal only when B's own mask allows it. This makes
+  one-way arrows and conveyor belts work.
+* A cell with no declared mask is four-directional, so a grid without masks
+  produces exactly the same paths as `BuildPath`.
+* Masks are read live: changing them between queries takes effect immediately.
+* Map edges and non-traversable cells still block a move, even when the mask
+  allows the direction.
+* The destination cell cost still comes from the `GridLayer`, so
+  `BuildPathDirected` still returns the lowest-cost route.
+* `BuildPath` itself never looks at masks; its behaviour is unchanged.
+
 ## Greedy BFS paths quality
 
 This library provides both greedy best-first search as well as A* algorithms.
