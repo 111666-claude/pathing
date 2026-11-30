@@ -188,6 +188,42 @@ This library worked well enough for me even without A*. You still may want to us
 
 In general, A* always build an optimal path and can handle cost-based pathfinding. Greedy BFS requires less memory and works faster.
 
+## Multi-source region ownership
+
+Sometimes you don't need a path between two points, but rather a region
+ownership map: which of the several sources (bases, spawn points, capturable
+outposts) can reach every cell with the minimum movement cost.
+
+`RegionResolver` answers this question with a multi-source Dijkstra
+propagation. It spreads from all the sources at once through the 4 cell
+neighbors, respecting the same `GridLayer` costs as the pathfinders, so the
+ownership follows the real traversal cost rather than a straight-line distance.
+
+```go
+// Sources are addressed by their slice index in the result.
+sources := []pathing.GridCoord{
+    {X: 0, Y: 0},  // base #0
+    {X: 9, Y: 9},  // base #1
+}
+
+resolver := pathing.NewRegionResolver(pathing.RegionResolverConfig{
+    NumCols: uint(g.NumCols()),
+    NumRows: uint(g.NumRows()),
+})
+regions := resolver.BuildRegions(g, sources, normalLayer)
+
+cell := regions.Get(pathing.GridCoord{X: 4, Y: 4})
+fmt.Println(cell.Source, cell.Cost) // owning base index and its minimum cost
+```
+
+The rules are:
+
+* Every reachable cell reports its owning source index and the minimum cost; a source cell itself costs 0.
+* Equal minimum costs are broken deterministically by the smallest source index.
+* Blocked (cost 0) cells and map edges stop the propagation; unreachable and out-of-bounds cells report `Source: -1`.
+* Out-of-bounds sources and sources placed on impassable cells are skipped; duplicated sources keep their first (smallest index) occurrence; an empty source slice yields a fully unreachable map.
+* The call never modifies the `Grid` and reuses the resolver working storage, so it stays allocation-free on repeated calls, just like the pathfinders.
+
 ## Benchmarks & Performance
 
 See [_bench](_bench) folder to reproduce the results.
