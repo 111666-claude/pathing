@@ -158,6 +158,42 @@ This library worked well enough for me even without A*. You still may want to us
 
 In general, A* always build an optimal path and can handle cost-based pathfinding. Greedy BFS requires less memory and works faster.
 
+## Long paths (beyond the 56-step limit)
+
+`BuildPath()` is intentionally compact and zero-allocation: its `GridPath` can hold at most 56 steps and its search is bounded by a local window around the start. Beyond that window it returns a `Partial` result, and chaining several partial results does not guarantee a globally cost-optimal route.
+
+When you need a single complete route that may be longer than 56 steps, use `LongAStar`. It runs the same A* search over the whole grid instead of a local window, so it finds the globally optimal detour and returns a `LongPath` that has no built-in length limit.
+
+```go
+finder := pathing.NewLongAStar(pathing.LongAStarConfig{
+    NumCols: uint(grid.NumCols()),
+    NumRows: uint(grid.NumRows()),
+    // MaxExpansions is optional; 0 means "no budget limit".
+})
+
+result := finder.BuildLongPath(grid, start, finish, layer)
+switch result.Status {
+case pathing.LongPathFound:
+    // result.Steps is a complete, cost-optimal start-to-finish LongPath.
+    // result.Cost is the minimum possible total cost.
+case pathing.LongPathUnreachable:
+    // The whole reachable area was explored; the finish cannot be reached.
+    // result.Steps is a best-effort partial route towards it.
+case pathing.LongPathBudgetExceeded:
+    // MaxExpansions was hit before the search could finish.
+    // This is not the same as "no path": a route may well exist.
+    // result.Steps is a best-effort partial route explored so far.
+}
+
+// LongPath is an iterator just like GridPath, but it keeps the steps
+// in a slice, so it can be arbitrarily long and is safe to copy by value.
+for result.Steps.HasNext() {
+    fmt.Println("> step:", result.Steps.Next())
+}
+```
+
+The compact `GridPath` / `BuildPath()` API is unchanged and remains the best choice for short, hot-path queries; `LongAStar` is an opt-in alternative for long corridors and far-away low-cost detours.
+
 ## Benchmarks & Performance
 
 See [_bench](_bench) folder to reproduce the results.
